@@ -1,0 +1,16 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "./dist",
+    "rootDir": "./src",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "types": ["node"],
+    "baseUrl": ".",
+    "paths": {
+      "@odm-crm/shared": ["../shared/src/index.ts"],
+      "@odm-crm/shared/*": ["../shared/src/*"]
+    }
+  },
+  "include": ["src"]
+}
