@@ -8,6 +8,7 @@ import {
   Activity,
   Settings,
   Tag,
+  Sparkles,
 } from 'lucide-react';
 
 const navItems = [
@@ -15,6 +16,7 @@ const navItems = [
   { to: '/contacts', label: 'Contacts', icon: Users },
   { to: '/organizations', label: 'Organizations', icon: Building2 },
   { to: '/deals', label: 'Deals', icon: Handshake },
+  { to: '/ingest', label: 'Smart Import', icon: Sparkles },
   { to: '/activities', label: 'Activities', icon: Activity },
   { to: '/settings', label: 'Settings', icon: Settings },
 ];

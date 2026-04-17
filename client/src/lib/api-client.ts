@@ -94,4 +94,10 @@ export const api = {
     nextActions: () => request<any>('/ai/next-actions', { method: 'POST' }),
     interactionInsights: (interactionId: string) => request<any>('/ai/interaction-insights', { method: 'POST', body: JSON.stringify({ interactionId }) }),
   },
+  // Ingest
+  ingest: {
+    fromUrl: (url: string) => request<any>('/ingest/url', { method: 'POST', body: JSON.stringify({ url }) }),
+    fromText: (text: string) => request<any>('/ingest/text', { method: 'POST', body: JSON.stringify({ text }) }),
+    confirm: (data: any) => request<any>('/ingest/confirm', { method: 'POST', body: JSON.stringify(data) }),
+  },
 };

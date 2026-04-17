@@ -9,6 +9,7 @@ import { DealsPage } from './pages/deals-page';
 import { DealDetailPage } from './pages/deal-detail-page';
 import { ActivitiesPage } from './pages/activities-page';
 import { SettingsPage } from './pages/settings-page';
+import { IngestPage } from './pages/ingest-page';
 
 export default function App() {
   return (
@@ -22,6 +23,7 @@ export default function App() {
         <Route path="/deals" element={<DealsPage />} />
         <Route path="/deals/:id" element={<DealDetailPage />} />
         <Route path="/activities" element={<ActivitiesPage />} />
+        <Route path="/ingest" element={<IngestPage />} />
         <Route path="/settings" element={<SettingsPage />} />
       </Route>
     </Routes>

@@ -6,3 +6,4 @@ export * from './tag';
 export * from './activity';
 export * from './dashboard';
 export * from './ai';
+export * from './ingest';
