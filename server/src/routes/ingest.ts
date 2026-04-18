@@ -26,24 +26,28 @@ const ACCEPTED_EXTENSIONS = new Set(['.xlsx', '.xls', '.csv', '.docx', '.pdf', '
 
 // POST /api/ingest/upload — multipart file upload
 ingestRouter.post('/upload', async (c) => {
-  const body = await c.req.parseBody();
-  const file = body['file'];
+  try {
+    const body = await c.req.parseBody();
+    const file = body['file'];
 
-  if (!file || !(file instanceof File)) {
-    return c.json({ error: 'No file provided. Use form field "file".' }, 400);
+    if (!file || !(file instanceof File)) {
+      return c.json({ error: 'No file provided. Use form field "file".' }, 400);
+    }
+
+    const originalName = file.name.toLowerCase();
+    const ext = '.' + originalName.split('.').pop();
+    const mimeType = file.type || 'application/octet-stream';
+
+    if (!ACCEPTED_TYPES.has(mimeType) && !ACCEPTED_EXTENSIONS.has(ext)) {
+      return c.json({ error: `Unsupported file type: ${mimeType}. Accepted: xlsx, xls, csv, docx, pdf, png, jpg, txt` }, 400);
+    }
+
+    const buffer = Buffer.from(await file.arrayBuffer());
+    const result = await extractFromFile(buffer, mimeType, originalName);
+    return c.json(result);
+  } catch (err: any) {
+    return c.json({ error: 'Invalid upload request. Send a file as multipart form data.' }, 400);
   }
-
-  const originalName = file.name.toLowerCase();
-  const ext = '.' + originalName.split('.').pop();
-  const mimeType = file.type || 'application/octet-stream';
-
-  if (!ACCEPTED_TYPES.has(mimeType) && !ACCEPTED_EXTENSIONS.has(ext)) {
-    return c.json({ error: `Unsupported file type: ${mimeType}. Accepted: xlsx, xls, csv, docx, pdf, png, jpg, txt` }, 400);
-  }
-
-  const buffer = Buffer.from(await file.arrayBuffer());
-  const result = await extractFromFile(buffer, mimeType, originalName);
-  return c.json(result);
 });
 
 // POST /api/ingest/url — fetch & analyze URL
