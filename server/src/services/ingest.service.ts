@@ -360,3 +360,122 @@ export async function confirmAndSave(
 
   return result;
 }
+
+export async function enrichOrganization(name: string): Promise<ExtractedOrganization> {
+  // Search for the company using multiple queries to gather info
+  const queries = [
+    `${name} company official website`,
+    `${name} company industry size phone`,
+  ];
+
+  const searchResults: string[] = [];
+
+  for (const query of queries) {
+    try {
+      const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
+      const res = await fetch(url, {
+        headers: { 'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36' },
+        signal: AbortSignal.timeout(10000),
+      });
+      const html = await res.text();
+      // Extract result snippets from DDG HTML
+      const snippets: string[] = [];
+      const resultRegex = /class="result__snippet"[^>]*>([\s\S]*?)<\/a>/gi;
+      let match;
+      while ((match = resultRegex.exec(html)) !== null) {
+        const text = match[1]
+          .replace(/<[^>]+>/g, '')
+          .replace(/&amp;/g, '&')
+          .replace(/&lt;/g, '<')
+          .replace(/&gt;/g, '>')
+          .replace(/&quot;/g, '"')
+          .replace(/&#39;/g, "'")
+          .replace(/\s+/g, ' ')
+          .trim();
+        if (text) snippets.push(text);
+      }
+      // Also extract result titles/URLs
+      const titleRegex = /class="result__a"[^>]*>([\s\S]*?)<\/a>/gi;
+      while ((match = titleRegex.exec(html)) !== null) {
+        const text = match[1].replace(/<[^>]+>/g, '').trim();
+        if (text) snippets.push(text);
+      }
+      if (snippets.length > 0) {
+        searchResults.push(snippets.slice(0, 5).join('\n'));
+      }
+    } catch {
+      // Skip failed searches
+    }
+  }
+
+  // Also try fetching the company's likely website
+  const domainGuesses = [
+    `https://www.${name.toLowerCase().replace(/[^a-z0-9]/g, '')}.com`,
+    `https://${name.toLowerCase().replace(/[^a-z0-9]/g, '')}.com`,
+    `https://www.${name.toLowerCase().replace(/[^a-z0-9]/g, '')}.io`,
+  ];
+
+  for (const domainUrl of domainGuesses) {
+    try {
+      const res = await fetch(domainUrl, {
+        headers: { 'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36' },
+        signal: AbortSignal.timeout(8000),
+        redirect: 'follow',
+      });
+      if (res.ok) {
+        const html = await res.text();
+        const text = html
+          .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, '')
+          .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, '')
+          .replace(/<[^>]+>/g, ' ')
+          .replace(/&nbsp;/g, ' ')
+          .replace(/&amp;/g, '&')
+          .replace(/&lt;/g, '<')
+          .replace(/&gt;/g, '>')
+          .replace(/&quot;/g, '"')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 3000); // Limit to first 3000 chars
+        if (text.length > 100) {
+          searchResults.push(`--- Website content from ${domainUrl} ---\n${text}`);
+          break; // Found a working website, stop trying
+        }
+      }
+    } catch {
+      // Skip failed fetches
+    }
+  }
+
+  const combinedContext = searchResults.join('\n\n');
+
+  if (!combinedContext.trim()) {
+    return { name, website: null, industry: null, size: null, phone: null };
+  }
+
+  const response = await client.messages.create({
+    model: 'claude-sonnet-4-20250514',
+    max_tokens: 1024,
+    system: `You are a company information extraction assistant. Given search results and/or website content for a company named "${name}", extract the company's details.
+
+Return a JSON object with exactly this shape:
+{ "name": string, "website": string|null, "industry": string|null, "size": "small"|"medium"|"large"|"enterprise"|null, "phone": string|null }
+
+Rules:
+- Only include information you are confident about from the provided content. Do not guess.
+- website should be a full URL like "https://example.com"
+- industry should be a short description like "Software", "Manufacturing", "Healthcare", etc.
+- size is the company size category based on employee count: small (<50), medium (50-200), large (200-1000), enterprise (1000+)
+- phone should include country code if available
+- If information is not available, use null
+- Return valid JSON only, no markdown fences.`,
+    messages: [{ role: 'user', content: `Extract company information for "${name}" from these search results:\n\n${combinedContext}` }],
+  });
+
+  const responseText = response.content[0].type === 'text' ? response.content[0].text : '';
+  try {
+    const cleaned = responseText.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
+    return JSON.parse(cleaned);
+  } catch {
+    return { name, website: null, industry: null, size: null, phone: null };
+  }
+}

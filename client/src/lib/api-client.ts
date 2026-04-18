@@ -99,5 +99,6 @@ export const api = {
     fromUrl: (url: string) => request<any>('/ingest/url', { method: 'POST', body: JSON.stringify({ url }) }),
     fromText: (text: string) => request<any>('/ingest/text', { method: 'POST', body: JSON.stringify({ text }) }),
     confirm: (data: any) => request<any>('/ingest/confirm', { method: 'POST', body: JSON.stringify(data) }),
+    enrichOrganization: (name: string) => request<any>('/ingest/enrich-organization', { method: 'POST', body: JSON.stringify({ name }) }),
   },
 };

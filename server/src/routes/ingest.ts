@@ -7,6 +7,7 @@ import {
   extractFromText,
   extractFromImage,
   confirmAndSave,
+  enrichOrganization,
 } from '../services/ingest.service.js';
 
 export const ingestRouter = new Hono();
@@ -76,5 +77,19 @@ ingestRouter.post('/confirm', zValidator('json', ingestConfirmSchema), async (c)
     return c.json(result);
   } catch (err: any) {
     return c.json({ error: err.message || 'Failed to save data' }, 500);
+  }
+});
+
+// POST /api/ingest/enrich-organization — search web for company info
+ingestRouter.post('/enrich-organization', async (c) => {
+  const { name } = await c.req.json<{ name: string }>();
+  if (!name || typeof name !== 'string' || !name.trim()) {
+    return c.json({ error: 'Organization name is required.' }, 400);
+  }
+  try {
+    const enriched = await enrichOrganization(name.trim());
+    return c.json(enriched);
+  } catch (err: any) {
+    return c.json({ error: err.message || 'Failed to enrich organization' }, 500);
   }
 });

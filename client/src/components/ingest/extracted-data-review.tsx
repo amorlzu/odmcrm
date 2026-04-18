@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Trash2, Plus, Check, Loader2 } from 'lucide-react';
+import { Trash2, Plus, Check, Loader2, Sparkles } from 'lucide-react';
+import { api } from '@/lib/api-client';
 import type {
   ExtractedData,
   ExtractedContact,
@@ -27,6 +28,7 @@ export function ExtractedDataReview({ data, extractionId, onConfirm, onCancel, s
   const [organizations, setOrganizations] = useState<ExtractedOrganization[]>(data.organizations);
   const [deals, setDeals] = useState<ExtractedDeal[]>(data.deals);
   const [interactions, setInteractions] = useState<ExtractedInteraction[]>(data.interactions);
+  const [enrichingIdx, setEnrichingIdx] = useState<number | null>(null);
 
   const totalEntities = contacts.length + organizations.length + deals.length + interactions.length;
 
@@ -79,10 +81,42 @@ export function ExtractedDataReview({ data, extractionId, onConfirm, onCancel, s
         <Section title="Organizations" count={organizations.length} onAdd={addOrg}>
           {organizations.map((org, idx) => (
             <EntityCard key={idx} onRemove={() => removeOrg(idx)}>
+              <div className="flex items-center justify-between mb-3">
+                <span className="text-xs font-medium text-muted-foreground">Organization</span>
+                <button
+                  onClick={async () => {
+                    if (!org.name.trim() || enrichingIdx !== null) return;
+                    setEnrichingIdx(idx);
+                    try {
+                      const enriched = await api.ingest.enrichOrganization(org.name);
+                      setOrganizations(prev => prev.map((o, i) => i === idx ? {
+                        ...o,
+                        website: enriched.website || o.website,
+                        industry: enriched.industry || o.industry,
+                        size: enriched.size || o.size,
+                        phone: enriched.phone || o.phone,
+                      } : o));
+                    } catch {
+                      // Enrichment failed silently
+                    } finally {
+                      setEnrichingIdx(null);
+                    }
+                  }}
+                  disabled={!org.name.trim() || enrichingIdx !== null}
+                  className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md border border-primary/30 text-primary hover:bg-primary/10 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                >
+                  {enrichingIdx === idx ? (
+                    <><Loader2 className="h-3 w-3 animate-spin" /> Searching...</>
+                  ) : (
+                    <><Sparkles className="h-3 w-3" /> Enrich</>
+                  )}
+                </button>
+              </div>
               <div className="grid grid-cols-2 gap-3">
                 <FieldInput label="Name" value={org.name} onChange={v => updateOrg(idx, 'name', v)} required />
                 <FieldInput label="Website" value={org.website || ''} onChange={v => updateOrg(idx, 'website', v || null)} />
                 <FieldInput label="Industry" value={org.industry || ''} onChange={v => updateOrg(idx, 'industry', v || null)} />
+                <FieldInput label="Size" value={org.size || ''} onChange={v => updateOrg(idx, 'size', v || null)} placeholder="small / medium / large / enterprise" />
                 <FieldInput label="Phone" value={org.phone || ''} onChange={v => updateOrg(idx, 'phone', v || null)} />
               </div>
             </EntityCard>
