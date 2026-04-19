@@ -194,7 +194,7 @@ export function IngestPage() {
         </div>
 
         <div className="rounded-lg border border-border bg-card p-6 flex flex-col">
-          <TextPaste onSubmit={handleText} disabled={state === 'extracting'} />
+          <TextPaste onSubmit={handleText} onImage={handleFile} disabled={state === 'extracting'} />
         </div>
       </div>
     </div>
