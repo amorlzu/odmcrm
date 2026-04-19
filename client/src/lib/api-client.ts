@@ -101,4 +101,10 @@ export const api = {
     confirm: (data: any) => request<any>('/ingest/confirm', { method: 'POST', body: JSON.stringify(data) }),
     enrichOrganization: (name: string) => request<any>('/ingest/enrich-organization', { method: 'POST', body: JSON.stringify({ name }) }),
   },
+  // Settings
+  settings: {
+    get: () => request<{ anthropicApiKey: string; hasApiKey: boolean }>('/settings'),
+    setApiKey: (apiKey: string) => request<{ anthropicApiKey: string; hasApiKey: boolean }>('/settings/api-key', { method: 'POST', body: JSON.stringify({ apiKey }) }),
+    testApiKey: () => request<{ success: boolean; error?: string }>('/settings/test-api-key', { method: 'POST' }),
+  },
 };

@@ -4,7 +4,9 @@ import { db } from '../db/connection.js';
 import { contacts, interactions, deals, tags, contactTags, dealTags } from '../db/schema/index.js';
 import { eq, desc } from 'drizzle-orm';
 
-const client = new Anthropic();
+function getClient() {
+  return new Anthropic();
+}
 
 export const aiRouter = new Hono();
 
@@ -36,7 +38,7 @@ aiRouter.post('/contact-summary', async (c) => {
     tags: contactTagsList.map(t => t.name),
   }, null, 2);
 
-  const response = await client.messages.create({
+  const response = await getClient().messages.create({
     model: 'claude-sonnet-4-20250514',
     max_tokens: 1024,
     system: 'You are a CRM assistant. Analyze the contact data and provide insights. Respond in JSON format with: summary (string), keyFacts (string[]), sentiment (positive/neutral/negative), engagementLevel (high/medium/low), suggestedActions (string[]).',
@@ -74,7 +76,7 @@ aiRouter.post('/deal-analysis', async (c) => {
     interactions: dealInteractions.map(i => ({ type: i.type, subject: i.subject, body: i.body, occurredAt: i.occurredAt })),
   }, null, 2);
 
-  const response = await client.messages.create({
+  const response = await getClient().messages.create({
     model: 'claude-sonnet-4-20250514',
     max_tokens: 1024,
     system: 'You are a CRM deal analyst. Analyze the deal and provide insights. Respond in JSON format with: analysis (string), winProbability (0-100), risks (string[]), suggestions (string[]), questions (string[]).',
@@ -107,7 +109,7 @@ aiRouter.post('/next-actions', async (c) => {
     contacts: allContacts.map(c => ({ id: c.id, name: `${c.firstName} ${c.lastName}`, status: c.status })),
   }, null, 2);
 
-  const response = await client.messages.create({
+  const response = await getClient().messages.create({
     model: 'claude-sonnet-4-20250514',
     max_tokens: 1024,
     system: 'You are a CRM assistant. Suggest the next best actions. Respond in JSON format with: actions (array of { entityType: "contact"|"deal", entityId: string, entityName: string, action: string, priority: "high"|"medium"|"low", reason: string }).',
@@ -129,7 +131,7 @@ aiRouter.post('/interaction-insights', async (c) => {
   const [interaction] = await db.select().from(interactions).where(eq(interactions.id, interactionId));
   if (!interaction) return c.json({ error: 'Interaction not found' }, 404);
 
-  const response = await client.messages.create({
+  const response = await getClient().messages.create({
     model: 'claude-sonnet-4-20250514',
     max_tokens: 512,
     system: 'You are a CRM assistant. Analyze this interaction and provide insights. Respond in JSON format with: sentiment (positive/neutral/negative), actionItems (string[]), followUps (string[]), keyTopics (string[]).',

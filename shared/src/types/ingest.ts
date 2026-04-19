@@ -44,6 +44,12 @@ export interface ExtractedData {
 export interface IngestResponse {
   extractionId: string;
   extractedData: ExtractedData;
+  debug?: {
+    imageType?: string;
+    originalSize?: string;
+    resizedTo?: string;
+    visionDescription?: string;
+  };
 }
 
 export interface IngestConfirmRequest {

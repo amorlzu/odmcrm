@@ -9,6 +9,7 @@ import { dashboardRouter } from './dashboard.js';
 import { searchRouter } from './search.js';
 import { aiRouter } from './ai.js';
 import { ingestRouter } from './ingest.js';
+import { settingsRouter } from './settings.js';
 
 export function registerRoutes(app: Hono) {
   app.route('/api/contacts', contactsRouter);
@@ -21,4 +22,5 @@ export function registerRoutes(app: Hono) {
   app.route('/api/search', searchRouter);
   app.route('/api/ai', aiRouter);
   app.route('/api/ingest', ingestRouter);
+  app.route('/api/settings', settingsRouter);
 }
