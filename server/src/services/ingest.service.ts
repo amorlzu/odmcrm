@@ -7,31 +7,10 @@ import * as xlsx from 'xlsx';
 import * as mammoth from 'mammoth';
 import { PDFParse } from 'pdf-parse';
 import sharp from 'sharp';
+import Tesseract from 'tesseract.js';
 
 function getClient() {
   return new Anthropic();
-}
-
-const MAX_IMAGE_DIMENSION = 1568; // Claude Vision optimal size
-
-async function resizeImageIfNeeded(buffer: Buffer): Promise<{ buffer: Buffer; originalSize: string; resizedTo: string }> {
-  const meta = await sharp(buffer).metadata();
-  const origW = meta.width || 0;
-  const origH = meta.height || 0;
-  const originalSize = `${origW}x${origH}`;
-
-  if (origW <= MAX_IMAGE_DIMENSION && origH <= MAX_IMAGE_DIMENSION) {
-    return { buffer, originalSize, resizedTo: originalSize };
-  }
-
-  const resized = await sharp(buffer)
-    .resize(MAX_IMAGE_DIMENSION, MAX_IMAGE_DIMENSION, { fit: 'inside', withoutEnlargement: true })
-    .jpeg({ quality: 90 })
-    .toBuffer();
-
-  const newMeta = await sharp(resized).metadata();
-  const resizedTo = `${newMeta.width}x${newMeta.height}`;
-  return { buffer: resized, originalSize, resizedTo };
 }
 
 import type {
@@ -64,23 +43,63 @@ Rules:
 - Only include entities that have enough information to be useful.
 - Return valid JSON only, no markdown fences.`;
 
-// --- Image classification and type-specific extraction ---
+// --- Image extraction: Tesseract OCR + AI structuring ---
+// Uses Tesseract.js for reliable OCR (no AI hallucination),
+// regex for pattern extraction, then AI text model for structuring.
 
-type ImageType = 'business_card' | 'table_list' | 'document' | 'screenshot' | 'other';
+interface RegexPatterns {
+  emails: string[];
+  phones: string[];
+  urls: string[];
+}
 
-const IMAGE_TYPE_PROMPTS: Record<ImageType, string> = {
-  business_card: `You are reading a business card. The card may contain text in multiple languages (English, Korean, Chinese, Japanese, etc.). Extract all contact information precisely.
+async function tesseractOcr(buffer: Buffer): Promise<string> {
+  // Convert to PNG for Tesseract (it handles PNG best)
+  const pngBuffer = await sharp(buffer)
+    .resize(2000, 2000, { fit: 'inside', withoutEnlargement: true })
+    .png()
+    .toBuffer();
 
-CRITICAL RULES:
-- ONLY extract data visible on the card. Do NOT guess or fill in missing fields.
-- A business card typically has ONE contact and ONE organization.
-- Read ALL text carefully, including non-English text. Translate non-English fields to English in the output.
-- For names: if the card has both an English name and a non-English name, prefer the English name. If only a non-English name exists, transliterate it.
-- For job title: translate to English if in another language.
-- For organization name: use the English name if available, otherwise transliterate.
-- Look for: person name, job title, company name, phone numbers, email, website, address.
-- Phone numbers may be labeled as mobile, cell, office, direct, fax — extract the main phone.
-- Leave deals and interactions as empty arrays (a business card does not contain deals or interactions).
+  const result = await Tesseract.recognize(pngBuffer, 'kor+eng', {
+    logger: (m) => {
+      if (m.status === 'recognizing text') {
+        console.log(`[tesseract] ${m.status}: ${Math.round((m.progress || 0) * 100)}%`);
+      }
+    },
+  });
+
+  return result.data.text;
+}
+
+function extractPatternsFromOcr(text: string): RegexPatterns {
+  const emails = [...new Set(text.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g) || [])];
+  // Match phone formats: +82-10-1234-5678, 010-1234-5678, 031 610 9005, +82 2 3780 7500, etc.
+  const phoneMatches = text.match(/(?:\+?\d{1,3}[-.\s]?)?\(?\d{2,4}\)?[-.\s]?\d{3,4}[-.\s]?\d{3,4}/g) || [];
+  const phones = [...new Set(phoneMatches)];
+  // Match URLs and domains
+  const urlMatches = text.match(/(?:https?:\/\/)?(?:www\.)?[a-zA-Z0-9][-a-zA-Z0-9]*\.[a-zA-Z]{2,}(?:\/[^\s]*)?/g) || [];
+  const urls = [...new Set(urlMatches)];
+  return { emails, phones, urls };
+}
+
+function structureOcrText(ocrText: string, patterns: RegexPatterns): Promise<ExtractedData> {
+  const patternsHint = `Pre-extracted via regex from the OCR text:
+- Emails: ${JSON.stringify(patterns.emails)}
+- Phone numbers: ${JSON.stringify(patterns.phones)}
+- URLs/domains: ${JSON.stringify(patterns.urls)}`;
+
+  return getClient().messages.create({
+    model: 'claude-sonnet-4-20250514',
+    max_tokens: 4096,
+    system: `You are given the raw OCR text from a business card image. Extract the person's contact information and company details.
+
+${patternsHint}
+
+The OCR text may contain errors. Use the regex-extracted emails/phones/urls as the most reliable source for those fields.
+- If both Korean and English names exist, prefer the English name.
+- Translate any non-English job titles or company names to English.
+- A business card has ONE contact and ONE organization.
+- deals and interactions must be empty arrays.
 
 Return a JSON object with exactly this shape:
 {
@@ -88,108 +107,18 @@ Return a JSON object with exactly this shape:
   "organizations": [{ "name": string, "website": string|null, "industry": string|null, "size": "small"|"medium"|"large"|"enterprise"|null, "phone": string|null }],
   "deals": [],
   "interactions": [],
-  "rawSummary": "Brief description of the card"
+  "rawSummary": "Brief description"
 }
-- If a field is unknown, use null.
-- Return valid JSON only, no markdown fences.`,
-
-  table_list: `You are reading a table or list of contacts/companies. Extract EVERY row — do not skip any entry.
 
 CRITICAL RULES:
-- ONLY extract data that is explicitly visible. Do NOT infer, guess, or hallucinate.
-- Extract ALL rows from the table. Count them and make sure none are missed.
-- Pay attention to column headers and map each column to the correct field.
-- If the table only has contact info, leave deals and interactions as empty arrays.
-- If a cell is empty or unreadable, use null.
-
-Return a JSON object with exactly this shape:
-{
-  "contacts": [{ "firstName": string, "lastName": string, "email": string|null, "phone": string|null, "title": string|null, "organization": string|null, "notes": string|null }],
-  "organizations": [{ "name": string, "website": string|null, "industry": string|null, "size": "small"|"medium"|"large"|"enterprise"|null, "phone": string|null }],
-  "deals": [{ "title": string, "value": number, "stage": string|null, "contactName": string|null, "organizationName": string|null, "description": string|null }],
-  "interactions": [{ "type": string, "subject": string, "body": string|null, "contactName": string|null, "occurredAt": string|null }],
-  "rawSummary": "Brief description of what was found"
-}
-- Return valid JSON only, no markdown fences.`,
-
-  document: `You are reading a document (letter, contract, email, report). Extract all CRM-relevant data.
-
-CRITICAL RULES:
-- ONLY extract data that is explicitly in the document. Do NOT hallucinate.
-- Only include entity types that the document actually contains.
-- Extract all people mentioned, their roles, companies, and contact details.
-
-Return a JSON object with exactly this shape:
-{
-  "contacts": [{ "firstName": string, "lastName": string, "email": string|null, "phone": string|null, "title": string|null, "organization": string|null, "notes": string|null }],
-  "organizations": [{ "name": string, "website": string|null, "industry": string|null, "size": "small"|"medium"|"large"|"enterprise"|null, "phone": string|null }],
-  "deals": [{ "title": string, "value": number (in dollars), "stage": string|null, "contactName": string|null, "organizationName": string|null, "description": string|null }],
-  "interactions": [{ "type": "email"|"call"|"meeting"|"note"|"task"|"message", "subject": string, "body": string|null, "contactName": string|null, "occurredAt": "YYYY-MM-DD" string or null }],
-  "rawSummary": "Brief description of what was found"
-}
+- ONLY use data from the OCR text and regex patterns. Do NOT invent anything.
 - If a field is unknown, use null.
 - Return valid JSON only, no markdown fences.`,
-
-  screenshot: `You are reading a screenshot (app, email client, CRM, website). Extract all CRM-relevant data visible on screen.
-
-CRITICAL RULES:
-- ONLY extract data that is visible in the screenshot. Do NOT hallucinate.
-- Include all visible contacts, organizations, deals, or interactions.
-
-Return a JSON object with exactly this shape:
-{
-  "contacts": [{ "firstName": string, "lastName": string, "email": string|null, "phone": string|null, "title": string|null, "organization": string|null, "notes": string|null }],
-  "organizations": [{ "name": string, "website": string|null, "industry": string|null, "size": "small"|"medium"|"large"|"enterprise"|null, "phone": string|null }],
-  "deals": [{ "title": string, "value": number, "stage": string|null, "contactName": string|null, "organizationName": string|null, "description": string|null }],
-  "interactions": [{ "type": string, "subject": string, "body": string|null, "contactName": string|null, "occurredAt": string|null }],
-  "rawSummary": "Brief description of what was found"
-}
-- If a field is unknown, use null.
-- Return valid JSON only, no markdown fences.`,
-
-  other: `You are reading an image that may contain CRM-relevant data. Carefully read all text and extract it.
-
-CRITICAL RULES:
-- ONLY extract data that is explicitly visible. Do NOT guess or hallucinate.
-- Only include entity types that the image actually contains.
-
-Return a JSON object with exactly this shape:
-{
-  "contacts": [{ "firstName": string, "lastName": string, "email": string|null, "phone": string|null, "title": string|null, "organization": string|null, "notes": string|null }],
-  "organizations": [{ "name": string, "website": string|null, "industry": string|null, "size": "small"|"medium"|"large"|"enterprise"|null, "phone": string|null }],
-  "deals": [{ "title": string, "value": number, "stage": string|null, "contactName": string|null, "organizationName": string|null, "description": string|null }],
-  "interactions": [{ "type": string, "subject": string, "body": string|null, "contactName": string|null, "occurredAt": string|null }],
-  "rawSummary": "Brief description of what was found"
-}
-- If a field is unknown, use null.
-- Return valid JSON only, no markdown fences.`,
-};
-
-async function classifyImage(base64Data: string, mediaType: 'image/png' | 'image/jpeg'): Promise<ImageType> {
-  const response = await getClient().messages.create({
-    model: 'claude-sonnet-4-20250514',
-    max_tokens: 32,
-    messages: [{
-      role: 'user',
-      content: [
-        {
-          type: 'image',
-          source: { type: 'base64', media_type: mediaType, data: base64Data },
-        },
-        {
-          type: 'text',
-          text: 'Classify this image into exactly one category. The image may contain text in any language (English, Korean, Chinese, Japanese, etc.). Reply with ONLY one word:\n- "business_card" if it shows a business card (one person\'s contact info, may have company logo)\n- "table_list" if it shows a spreadsheet, table, or list with multiple rows of data\n- "document" if it shows a letter, contract, email, or report\n- "screenshot" if it shows an app screenshot, email client, or website\n- "other" for anything else',
-        },
-      ],
-    }],
+    messages: [{ role: 'user', content: `Raw OCR text from business card:\n\n${ocrText}` }],
+  }).then(resp => {
+    const responseText = resp.content[0].type === 'text' ? resp.content[0].text : '';
+    return parseClaudeResponse(responseText);
   });
-
-  const text = response.content[0].type === 'text' ? response.content[0].text.trim().toLowerCase() : '';
-  if (text.includes('business_card')) return 'business_card';
-  if (text.includes('table_list')) return 'table_list';
-  if (text.includes('document')) return 'document';
-  if (text.includes('screenshot')) return 'screenshot';
-  return 'other';
 }
 
 const EMPTY_EXTRACTION: ExtractedData = {
@@ -234,81 +163,39 @@ export async function extractFromText(text: string): Promise<{ extractionId: str
   return { extractionId, extractedData };
 }
 
-export async function extractFromImage(buffer: Buffer, mediaType: 'image/png' | 'image/jpeg'): Promise<{ extractionId: string; extractedData: ExtractedData; debug: { imageType: string; originalSize: string; resizedTo: string; visionDescription: string } }> {
+export async function extractFromImage(buffer: Buffer, mediaType: 'image/png' | 'image/jpeg'): Promise<{ extractionId: string; extractedData: ExtractedData; debug: { originalSize: string; ocrText: string; patterns: RegexPatterns } }> {
   console.log(`[ingest] extractFromImage: input buffer=${buffer.length} bytes, mediaType=${mediaType}`);
 
-  // Resize large images for better OCR quality
-  const { buffer: processedBuffer, originalSize, resizedTo } = await resizeImageIfNeeded(buffer);
-  const base64Data = processedBuffer.toString('base64');
-  // sharp outputs JPEG, so always use image/jpeg after resizing
-  const effectiveMediaType: 'image/png' | 'image/jpeg' = resizedTo !== originalSize ? 'image/jpeg' : mediaType;
+  // Get image dimensions for debug info
+  const meta = await sharp(buffer).metadata();
+  const originalSize = `${meta.width}x${meta.height}`;
 
-  console.log(`[ingest] resized: ${originalSize} -> ${resizedTo}, base64 length=${base64Data.length}, mediaType=${effectiveMediaType}`);
+  // Step 1: Tesseract OCR — reliable character extraction (no AI hallucination)
+  console.log(`[ingest] running Tesseract OCR...`);
+  const ocrText = await tesseractOcr(buffer);
+  console.log(`[ingest] OCR text (${ocrText.length} chars):\n${ocrText}`);
 
-  // Pass 1: classify image type (fast, cheap with Haiku)
-  const imageType = await classifyImage(base64Data, effectiveMediaType);
-  console.log(`[ingest] classified as: ${imageType}`);
+  // Step 2: Regex — extract emails, phones, URLs from OCR text
+  const patterns = extractPatternsFromOcr(ocrText);
+  console.log(`[ingest] regex patterns: emails=${JSON.stringify(patterns.emails)}, phones=${JSON.stringify(patterns.phones)}, urls=${JSON.stringify(patterns.urls)}`);
 
-  // Pass 1.5: get a plain-text description of what Claude sees (for debug)
-  const descResponse = await getClient().messages.create({
-    model: 'claude-sonnet-4-20250514',
-    max_tokens: 256,
-    messages: [{
-      role: 'user',
-      content: [
-        { type: 'image', source: { type: 'base64', media_type: effectiveMediaType, data: base64Data } },
-        { type: 'text', text: 'Describe exactly what text you can see in this image. Include all names, titles, companies, phone numbers, emails, and any other text. If text is in a non-English language (Korean, Chinese, Japanese, etc.), include both the original text and an English translation. Be thorough and literal.' },
-      ],
-    }],
-  });
-  const visionDescription = descResponse.content[0].type === 'text' ? descResponse.content[0].text : '';
+  // Step 3: AI text model — categorize OCR text into structured CRM fields
+  const extractedData = await structureOcrText(ocrText, patterns);
 
-  // Pass 2: extract with type-specific prompt (Sonnet)
-  const systemPrompt = IMAGE_TYPE_PROMPTS[imageType];
-  const userHints: Record<ImageType, string> = {
-    business_card: 'Read all text on this business card carefully, including any non-English text. Extract the person\'s name, title, company, phone, email, and any other contact details. Translate non-English fields to English.',
-    table_list: 'Read every row in this table/list. Extract ALL entries — do not skip any rows. Map columns to the correct fields.',
-    document: 'Read this document and extract all people, companies, and any deal or interaction details mentioned.',
-    screenshot: 'Read all visible text in this screenshot and extract any CRM-relevant data.',
-    other: 'Read all text in this image and extract any CRM-relevant data. Only include what is actually visible.',
-  };
-
-  const response = await getClient().messages.create({
-    model: 'claude-sonnet-4-20250514',
-    max_tokens: 4096,
-    system: systemPrompt,
-    messages: [{
-      role: 'user',
-      content: [
-        {
-          type: 'image',
-          source: { type: 'base64', media_type: effectiveMediaType, data: base64Data },
-        },
-        {
-          type: 'text',
-          text: userHints[imageType],
-        },
-      ],
-    }],
-  });
-
-  const responseText = response.content[0].type === 'text' ? response.content[0].text : '';
-  const extractedData = parseClaudeResponse(responseText);
   const extractionId = uuid();
   pendingExtractions.set(extractionId, extractedData);
   return {
     extractionId,
     extractedData,
     debug: {
-      imageType,
       originalSize,
-      resizedTo,
-      visionDescription,
+      ocrText,
+      patterns,
     },
   };
 }
 
-export async function extractFromFile(buffer: Buffer, mimeType: string, originalName: string): Promise<{ extractionId: string; extractedData: ExtractedData; debug?: { imageType: string; originalSize: string; resizedTo: string; visionDescription: string } }> {
+export async function extractFromFile(buffer: Buffer, mimeType: string, originalName: string): Promise<{ extractionId: string; extractedData: ExtractedData; debug?: { originalSize: string; ocrText: string; patterns: RegexPatterns } }> {
   // Handle images directly with vision
   if (mimeType === 'image/png' || mimeType === 'image/jpeg') {
     const mediaType = mimeType as 'image/png' | 'image/jpeg';
