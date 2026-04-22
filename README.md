@@ -90,6 +90,7 @@ odm-crm/
 | `npm run build` | Build all workspaces for production |
 | `npm run db:push` | Push schema changes to the database |
 | `npm run db:studio` | Open Drizzle Studio (DB browser) |
+| `npm run db:seed` | Insert demo data (skipped if organizations already exist) |
 
 ## Features
 
@@ -151,12 +152,23 @@ All endpoints are prefixed with `/api`.
 | PATCH | `/deals/:id` | Update |
 | PATCH | `/deals/:id/stage` | Change stage |
 | DELETE | `/deals/:id` | Delete |
+| POST | `/deals/:id/tags` | Add tags |
+| DELETE | `/deals/:id/tags/:tagId` | Remove tag |
 | | **Interactions** | |
 | GET | `/interactions` | List |
 | GET | `/interactions/:id` | Get |
 | POST | `/interactions` | Create |
 | PATCH | `/interactions/:id` | Update |
 | DELETE | `/interactions/:id` | Delete |
+| | **Tags** | |
+| GET | `/tags` | List tags |
+| POST | `/tags` | Create tag |
+| PATCH | `/tags/:id` | Update tag |
+| DELETE | `/tags/:id` | Delete tag |
+| | **Settings** | |
+| GET | `/settings` | Current settings (masked API key) |
+| POST | `/settings/api-key` | Update Anthropic API key (persists to `.env`) |
+| POST | `/settings/test-api-key` | Verify the configured API key |
 | | **Smart Import** | |
 | POST | `/ingest/upload` | Upload file (multipart) |
 | POST | `/ingest/url` | Analyze URL |
